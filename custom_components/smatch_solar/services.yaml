@@ -1,0 +1,66 @@
+# Smatch Solar service descriptions.
+# See .ai-docs/PLAN-ha-integration.md §7 (Services & Automation Actions).
+# Filled in fully in Step 6 (controls); placeholders here for HA to
+# accept the manifest.
+
+save_override:
+  name: Save override
+  description: >-
+    Apply a manual override to a controllable device (EVSE, Hot Water,
+    or Battery). The override is field-driven; pass only the fields you
+    want to set (e.g. {"controlMode": "ON"} for an EVSE).
+  fields:
+    actor_id:
+      name: Actor ID
+      description: >-
+        The controllable actor's ID (e.g. an EVSE serial).
+      required: true
+      example: "evse-12345"
+      selector:
+        text:
+    values:
+      name: Values
+      description: >-
+        Field-id → value mapping (e.g. {"controlMode": "ON"} for EVSE,
+        {"mode": "FIXED", "setPoint": 5000} for Battery).
+      required: true
+      example: {"controlMode": "ON"}
+      selector:
+        object:
+    valid_until:
+      name: Valid until (minutes)
+      description: >-
+        Override duration in minutes. 0 means "until I cancel" (no
+        validUntil on the wire). Max 480.
+      required: false
+      default: 60
+      example: 60
+      selector:
+        number:
+          min: 0
+          max: 480
+          step: 5
+          unit_of_measurement: min
+
+clear_override:
+  name: Clear override
+  description: >-
+    Remove a manual override and return the device to its schedule.
+    Equivalent to selecting "Auto" in the per-device control select.
+  fields:
+    actor_id:
+      name: Actor ID
+      description: The controllable actor's ID.
+      required: true
+      example: "evse-12345"
+      selector:
+        text:
+
+relogin:
+  name: Re-login
+  description: >-
+    Force token invalidation, re-authentication, and WebSocket
+    reconnection. Use this when the integration reports a persistent
+    "needs reauth" issue and you want to retry without reloading the
+    whole config entry.
+  fields: {}

@@ -1,0 +1,28 @@
+rules:
+  # --- bronze (default for HACS listing)
+  common-repository-structure:
+    status: done
+    comment: "Clean dist repo: custom_components/smatch_solar/ with all platform files."
+  description:
+    status: done
+    comment: "README.md covers features, install, and diagnostics."
+  has-entity-picture:
+    status: exempt
+    comment: "No entity_picture used; logo in brand/ instead."
+  has-icon:
+    status: done
+    comment: "brand/icon.png and brand/logo.png present."
+  hacs-valid:
+    status: done
+    comment: ".github/workflows/validate.yml runs hacs/action + hassfest."
+  version-in-manifest:
+    status: done
+    comment: "manifest.json has version: 0.1.0."
+
+  # --- silver
+  brands:
+    status: done
+    comment: "Local brand/ directory with icon.png + logo.png (HA 2026.3+)."
+  config-flow:
+    status: done
+    comment: "Config flow with credential validation, unique_id by locationId, reauth flow, error handling per HA guidelines."

@@ -1,0 +1,44 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Smatch Solar",
+        "description": "Connect Home Assistant to your Smatch Power account. Energy and power data will appear after a successful login.",
+        "data": {
+          "username": "Username",
+          "password": "Password",
+          "host": "Host (advanced — leave default unless you know what you're doing)"
+        }
+      },
+      "reauth_confirm": {
+        "title": "Re-authenticate Smatch Solar",
+        "description": "The saved credentials for {username} are no longer valid. Enter the new password.",
+        "data": {
+          "password": "Password"
+        }
+      }
+    },
+    "abort": {
+      "already_configured": "This Smatch Power account is already configured.",
+      "reauth_successful": "Re-authentication was successful."
+    },
+    "error": {
+      "invalid_auth": "Invalid username or password.",
+      "cannot_connect": "Unable to connect to Smatch Power."
+    }
+  },
+  "services": {
+    "save_override": {
+      "name": "Save override",
+      "description": "Apply a manual override to a controllable device."
+    },
+    "clear_override": {
+      "name": "Clear override",
+      "description": "Remove a manual override and return to schedule."
+    },
+    "relogin": {
+      "name": "Re-login",
+      "description": "Force token invalidation and re-authentication."
+    }
+  }
+}
