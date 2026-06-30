@@ -1,15 +1,15 @@
 {
   "domain": "smatch_solar",
   "name": "Smatch Power Solar",
-  "version": "0.1.0",
   "codeowners": ["@simonsays11"],
   "config_flow": true,
-  "iot_class": "cloud_push",
+  "documentation": "https://github.com/simonsays11/solar-control",
   "integration_type": "hub",
+  "iot_class": "cloud_push",
+  "issue_tracker": "https://github.com/simonsays11/solar-control/issues",
   "loggers": ["custom_components.smatch_solar"],
   "requirements": [
     "python-socketio[asyncio_client]>=5.0,<6.0"
   ],
-  "documentation": "https://github.com/simonsays11/solar-control",
-  "issue_tracker": "https://github.com/simonsays11/solar-control/issues"
+  "version": "0.1.0"
 }
