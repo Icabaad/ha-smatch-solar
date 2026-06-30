@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.1.1 — Sub-device mapping fixes + hotfix
+
+- Fixed duplicate "Hot Water" devices: hot water ratings now land on the
+  HW actor sub-device instead of a separate channel sub-device
+- Eliminated missing-translation log spam by removing unused
+  `translation_key` from static sensor descriptions
+- Fixed listener leak on unload
+
 ## 0.1.0 — Initial release
 
 First public release. Focused on gathering feedback and diagnostics from

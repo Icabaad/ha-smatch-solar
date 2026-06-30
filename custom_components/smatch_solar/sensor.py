@@ -30,6 +30,7 @@ bottom of the file.
 from __future__ import annotations
 
 import time
+import re
 from dataclasses import dataclass
 from typing import Any
 
@@ -41,8 +42,8 @@ from homeassistant.components.sensor import (
 )
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import EntityCategory, UnitOfEnergy, UnitOfPower
-from homeassistant.core import HomeAssistant
-from homeassistant.helpers.device_registry import DeviceInfo
+from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .const import (
@@ -73,6 +74,7 @@ from .const import (
     SENSOR_KEY_SOLAR_YIELD_ENERGY,
 )
 from .coordinator import CatchEnergyCoordinator, CatchPowerPushCoordinator
+from .data import SmatchSolarData
 from .helpers import (
     device_info_for_actor,
     device_info_for_channel,
@@ -85,25 +87,39 @@ from .helpers import (
 )
 
 
+# ---- diagnostics: entity → API provenance recording ----------------------
+#
+# Sensor setup writes to ``SmatchSolarData.ha_entity_mappings`` so that
+# ``diagnostics.py`` can surface the API→HA relationship at download time.
+# This is intentional: the API context (device serials, channel names,
+# rating match keys) is only available during entity creation.  Scanning
+# the entity registry later would recover device/entity IDs but lose the
+# upstream provenance — we'd know *where* a sensor landed, not *why*.
+#
+# The "coupling" is minimal: two ``@callback`` helpers that append to a
+# typed dataclass attribute.  If the diagnostics format ever changes, only
+# these helpers and ``diagnostics.py`` need updating — nothing else in the
+# sensor platform touches ``ha_entity_mappings``.
+
+
+@callback
 def _record_rating_mapping(
-    entry_data: dict[str, Any],
+    data: SmatchSolarData,
     detail: dict[str, Any],
 ) -> None:
-    """Record a rating placement decision with full API context.
+    """Append a rating-placement entry to the diagnostics mappings list.
 
     Unlike the bulk static-entity recorder, this captures the raw API
     input that drove the placement decision (device serial, name, channel
     name from ``ch*Name``, match key, etc.) so diagnostics show the
     entire chain from API gadget → HA sub-device.
     """
-    mappings: list[dict[str, Any]] = entry_data.setdefault(
-        "ha_entity_mappings", [],
-    )
-    mappings.append(detail)
+    data.ha_entity_mappings.append(detail)
 
 
+@callback
 def _record_static_mappings(
-    entry_data: dict[str, Any],
+    data: SmatchSolarData,
     entities: list[SensorEntity],
     entry_id: str,
 ) -> None:
@@ -112,9 +128,7 @@ def _record_static_mappings(
     Extracts entity name, kind, sub-device serial, and source API
     field from each entity's attributes — no manual per-entity calls.
     """
-    mappings: list[dict[str, Any]] = entry_data.setdefault(
-        "ha_entity_mappings", [],
-    )
+    mappings = data.ha_entity_mappings
     for ent in entities:
         name = getattr(ent, "_attr_name", None) or getattr(ent, "name", "?")
         if hasattr(ent, "entity_description"):
@@ -181,7 +195,6 @@ class CatchPowerSensorDescription(SensorEntityDescription):
 POWER_SENSORS: tuple[CatchPowerSensorDescription, ...] = (
     CatchPowerSensorDescription(
         key=SENSOR_KEY_MAINS_POWER,
-        translation_key=SENSOR_KEY_MAINS_POWER,
         name="Mains Power",
         device_class=SensorDeviceClass.POWER,
         state_class=SensorStateClass.MEASUREMENT,
@@ -190,7 +203,6 @@ POWER_SENSORS: tuple[CatchPowerSensorDescription, ...] = (
     ),
     CatchPowerSensorDescription(
         key=SENSOR_KEY_SOLAR_POWER,
-        translation_key=SENSOR_KEY_SOLAR_POWER,
         name="Solar Power",
         device_class=SensorDeviceClass.POWER,
         state_class=SensorStateClass.MEASUREMENT,
@@ -199,7 +211,6 @@ POWER_SENSORS: tuple[CatchPowerSensorDescription, ...] = (
     ),
     CatchPowerSensorDescription(
         key=SENSOR_KEY_HOUSE_POWER,
-        translation_key=SENSOR_KEY_HOUSE_POWER,
         name="House Power",
         device_class=SensorDeviceClass.POWER,
         state_class=SensorStateClass.MEASUREMENT,
@@ -208,7 +219,6 @@ POWER_SENSORS: tuple[CatchPowerSensorDescription, ...] = (
     ),
     CatchPowerSensorDescription(
         key=SENSOR_KEY_BATTERY_POWER,
-        translation_key=SENSOR_KEY_BATTERY_POWER,
         name="Battery Power",
         device_class=SensorDeviceClass.POWER,
         state_class=SensorStateClass.MEASUREMENT,
@@ -217,7 +227,6 @@ POWER_SENSORS: tuple[CatchPowerSensorDescription, ...] = (
     ),
     CatchPowerSensorDescription(
         key=SENSOR_KEY_IMPORT_LIMIT,
-        translation_key=SENSOR_KEY_IMPORT_LIMIT,
         name="Import Limit",
         device_class=SensorDeviceClass.POWER,
         state_class=SensorStateClass.MEASUREMENT,
@@ -226,7 +235,6 @@ POWER_SENSORS: tuple[CatchPowerSensorDescription, ...] = (
     ),
     CatchPowerSensorDescription(
         key=SENSOR_KEY_EXPORT_LIMIT,
-        translation_key=SENSOR_KEY_EXPORT_LIMIT,
         name="Export Limit",
         device_class=SensorDeviceClass.POWER,
         state_class=SensorStateClass.MEASUREMENT,
@@ -279,9 +287,7 @@ class CatchPowerPushSensor(CoordinatorEntity[CatchPowerPushCoordinator],
         super().__init__(coordinator)
         self.entity_description = description
         self._attr_unique_id = f"{entry.entry_id}_{description.key}"
-        self._attr_device_info = DeviceInfo(
-            **device_info_for_entry(entry.entry_id, None)
-        )
+        self._attr_device_info = device_info_for_entry(entry.entry_id, None)
 
     @property
     def available(self) -> bool:
@@ -342,7 +348,7 @@ class CatchBatterySocSensor(CoordinatorEntity[CatchPowerPushCoordinator],
             )
         else:
             info = device_info_for_entry(entry.entry_id, None)
-        self._attr_device_info = DeviceInfo(**info)
+        self._attr_device_info = info
 
     @property
     def available(self) -> bool:
@@ -377,10 +383,19 @@ class CatchBatteryEnergySensor(CoordinatorEntity[CatchPowerPushCoordinator],
     * charge:   ``max(batteryPWR, 0)`` integrated over time
     * discharge: ``abs(min(batteryPWR, 0))`` integrated over time
 
-    Accumulation uses ``time.monotonic()`` for wall-clock Δt and resets to
-    zero at midnight so the daily totals align with HA's long-term statistics
-    bucket boundaries.  ``state_class=total_increasing`` lets HA's stats
-    engine auto-detect the midnight reset.
+    Accumulation uses ``time.monotonic()`` for wall-clock Δt and resets
+    every 86400s (24h) of monotonic time.  ``state_class=total_increasing``
+    lets HA's stats engine absorb the reset seamlessly.
+
+    We accumulate manually rather than using HA's built-in
+    ``IntegrationSensor`` (Riemann sum helper) because:
+
+    1. The battery power entity ID isn't known at setup time — it's
+       created dynamically when the first ``event`` arrives, and
+       ``IntegrationSensor`` requires a static source entity ID.
+    2. The split into unidirectional charge / discharge accumulators
+       (``max(pwr,0)`` vs ``abs(min(pwr,0))``) can't be expressed via
+       HA's ``IntegrationSensor`` config — it sums the raw value.
     """
 
     _attr_has_entity_name = True
@@ -402,7 +417,7 @@ class CatchBatteryEnergySensor(CoordinatorEntity[CatchPowerPushCoordinator],
         self._direction = direction  # "charge" or "discharge"
         self._accumulated_wh: float = 0.0
         self._last_update: float | None = None
-        self._last_day: int | None = None
+        self._last_reset_mono: float = time.monotonic()
         name = (
             "Battery Charge Energy" if direction == "charge"
             else "Battery Discharge Energy"
@@ -417,7 +432,7 @@ class CatchBatteryEnergySensor(CoordinatorEntity[CatchPowerPushCoordinator],
             entry.entry_id, actor_id,
             actor_class=actor_class, actor_name=actor_name,
         )
-        self._attr_device_info = DeviceInfo(**info)
+        self._attr_device_info = info
 
     @property
     def available(self) -> bool:
@@ -443,12 +458,12 @@ class CatchBatteryEnergySensor(CoordinatorEntity[CatchPowerPushCoordinator],
                         self._accumulated_wh += max(pwr, 0.0) * dt_hours
                 self._last_update = now
 
-                # Midnight reset — aligns with the datakwh daily meters.
-                import datetime as _dt
-                today = _dt.datetime.now().day
-                if self._last_day is not None and today != self._last_day:
+                # Reset after 24h (86400s) of monotonic time.
+                # Pure monotonic — no timezone, no wall clock.
+                # HA's TOTAL_INCREASING absorbs the boundary blip.
+                if time.monotonic() - self._last_reset_mono >= 86400:
                     self._accumulated_wh = 0.0
-                self._last_day = today
+                    self._last_reset_mono = time.monotonic()
 
         super()._handle_coordinator_update()
 
@@ -492,7 +507,7 @@ class CatchDeviceStateSensor(CoordinatorEntity[CatchPowerPushCoordinator],
             entry.entry_id, actor_id,
             actor_class=actor_class, actor_name=actor_name,
         )
-        self._attr_device_info = DeviceInfo(**info)
+        self._attr_device_info = info
 
     @property
     def available(self) -> bool:
@@ -529,7 +544,6 @@ class CatchEnergySensorDescription(SensorEntityDescription):
 ENERGY_SENSORS: tuple[CatchEnergySensorDescription, ...] = (
     CatchEnergySensorDescription(
         key=SENSOR_KEY_SOLAR_YIELD_ENERGY,
-        translation_key=SENSOR_KEY_SOLAR_YIELD_ENERGY,
         name="Solar Yield",
         device_class=SensorDeviceClass.ENERGY,
         state_class=SensorStateClass.TOTAL_INCREASING,
@@ -538,7 +552,6 @@ ENERGY_SENSORS: tuple[CatchEnergySensorDescription, ...] = (
     ),
     CatchEnergySensorDescription(
         key=SENSOR_KEY_GRID_IMPORT_ENERGY,
-        translation_key=SENSOR_KEY_GRID_IMPORT_ENERGY,
         name="Grid Import",
         device_class=SensorDeviceClass.ENERGY,
         state_class=SensorStateClass.TOTAL_INCREASING,
@@ -547,7 +560,6 @@ ENERGY_SENSORS: tuple[CatchEnergySensorDescription, ...] = (
     ),
     CatchEnergySensorDescription(
         key=SENSOR_KEY_GRID_EXPORT_ENERGY,
-        translation_key=SENSOR_KEY_GRID_EXPORT_ENERGY,
         name="Grid Export",
         device_class=SensorDeviceClass.ENERGY,
         state_class=SensorStateClass.TOTAL_INCREASING,
@@ -556,7 +568,6 @@ ENERGY_SENSORS: tuple[CatchEnergySensorDescription, ...] = (
     ),
     CatchEnergySensorDescription(
         key=SENSOR_KEY_HOUSE_CONSUMPTION_ENERGY,
-        translation_key=SENSOR_KEY_HOUSE_CONSUMPTION_ENERGY,
         name="House Consumption",
         device_class=SensorDeviceClass.ENERGY,
         state_class=SensorStateClass.TOTAL_INCREASING,
@@ -565,7 +576,6 @@ ENERGY_SENSORS: tuple[CatchEnergySensorDescription, ...] = (
     ),
     CatchEnergySensorDescription(
         key=SENSOR_KEY_CONSUMED_SOLAR_ENERGY,
-        translation_key=SENSOR_KEY_CONSUMED_SOLAR_ENERGY,
         name="Consumed Solar",
         device_class=SensorDeviceClass.ENERGY,
         state_class=SensorStateClass.TOTAL_INCREASING,
@@ -597,9 +607,7 @@ class CatchEnergySensor(CoordinatorEntity[CatchEnergyCoordinator],
         super().__init__(coordinator)
         self.entity_description = description
         self._attr_unique_id = f"{entry.entry_id}_{description.key}"
-        self._attr_device_info = DeviceInfo(
-            **device_info_for_entry(entry.entry_id, None)
-        )
+        self._attr_device_info = device_info_for_entry(entry.entry_id, None)
 
     @property
     def available(self) -> bool:
@@ -697,7 +705,7 @@ class CatchActorPowerSensor(CoordinatorEntity[CatchPowerPushCoordinator],
             entry.entry_id, actor_id,
             actor_class=actor_class, actor_name=actor_name,
         )
-        self._attr_device_info = DeviceInfo(**info)
+        self._attr_device_info = info
 
     @property
     def available(self) -> bool:
@@ -762,7 +770,7 @@ class CatchChannelPowerSensor(CoordinatorEntity[CatchPowerPushCoordinator],
         # channels on the same relay end up as two sensors on one
         # "Hot Water" sub-device, not two separate devices.
         info = device_info_for_channel(entry.entry_id, safe_name)
-        self._attr_device_info = DeviceInfo(**info)
+        self._attr_device_info = info
 
     @property
     def available(self) -> bool:
@@ -814,7 +822,7 @@ class StaticSensorEntity(SensorEntity):
             self._attr_available = False
         self._attr_unique_id = f"{entry.entry_id}_{unique_id_suffix}"
         info = device_info if device_info is not None else device_info_for_entry(entry.entry_id, None)
-        self._attr_device_info = DeviceInfo(**info)
+        self._attr_device_info = info
         self._attr_device_class = device_class
         self._attr_native_unit_of_measurement = native_unit_of_measurement
         self._attr_suggested_display_precision = suggested_display_precision
@@ -822,12 +830,12 @@ class StaticSensorEntity(SensorEntity):
 
 def _safe_id(name: str) -> str:
     """Convert a human label into a safe unique_id fragment."""
-    import re
     return re.sub(r"[^a-zA-Z0-9_]", "_", name).strip("_").lower()
 
 
 async def async_setup_entry(
-    hass: HomeAssistant, entry: ConfigEntry, async_add_entities,
+    hass: HomeAssistant, entry: ConfigEntry,
+    async_add_entities: AddEntitiesCallback,
 ) -> None:
     """Set up Smatch Solar sensors from a config entry (Step 5A + 5B).
 
@@ -855,16 +863,14 @@ async def async_setup_entry(
     doesn't like surprise disappearances, and reloads of the
     integration don't need to re-register).
     """
-    entry_data = hass.data.get(DOMAIN, {}).get(entry.entry_id, {})
-    push_coordinator: CatchPowerPushCoordinator | None = entry_data.get(
-        "push_coordinator"
-    )
-    energy_coordinator: CatchEnergyCoordinator | None = entry_data.get(
-        "energy_coordinator"
-    )
+    entry_data = hass.data.get(DOMAIN, {}).get(entry.entry_id)
+    if entry_data is None:
+        return
+    data: SmatchSolarData = entry_data
+    client = data.client
+    push_coordinator = data.push_coordinator
+    energy_coordinator = data.energy_coordinator
     if push_coordinator is None or energy_coordinator is None:
-        # ``__init__.py`` failed mid-setup; the config entry will be
-        # retried. Don't crash the platform.
         return
 
     # ---- Step 5A: static entities (11 always + 2 conditional) ------------
@@ -878,7 +884,7 @@ async def async_setup_entry(
     # ``__init__.py``) — a static snapshot of the site's controllable
     # actors, stable for the lifetime of the install. If the user
     # adds a battery later they can reload the integration.
-    client = entry_data.get("client")
+    client = data.client
     actors_data = getattr(client, "actors_data", None) if client is not None else None
     has_battery = site_has_battery(actors_data)
     battery_actor_id: str | None = get_battery_actor_id(actors_data) if has_battery else None
@@ -978,12 +984,36 @@ async def async_setup_entry(
             match_detail["matched_by"] = "actor_id"
             match_detail["matched_key"] = actor_id
         elif channel_name:
-            # Place on the channel sub-device (e.g. "Hot Water").
-            dev_info = device_info_for_channel(
-                entry.entry_id, channel_name,
-            )
-            match_detail["matched_by"] = "channel_name"
-            match_detail["matched_key"] = channel_name
+            # Try to find an actor sub-device for this channel.
+            # A channel named "Hot Water" on an SR device often
+            # corresponds to a controllable actor like HW.SR.90001_1.
+            # If we can find it, land the rating on the actor's
+            # sub-device instead of creating a separate channel one.
+            actor_for_ch: str | None = None
+            if actors_data and dev_type and dev_serial:
+                actor_ids = get_actor_ids(actors_data)
+                # Look for an HW actor whose ID contains the device
+                # serial (e.g. "SR.90001" matches "HW.SR.90001_1").
+                match = next(
+                    (a for a in actor_ids
+                     if a.startswith("HW.") and dev_serial in a),
+                    None,
+                )
+                if match is not None:
+                    actor_for_ch = match
+            if actor_for_ch:
+                actor_class = actor_for_ch.split(".")[0] if "." in actor_for_ch else None
+                dev_info = device_info_for_actor(
+                    entry.entry_id, actor_for_ch, actor_class=actor_class,
+                )
+                match_detail["matched_by"] = "channel_name_via_actor"
+                match_detail["matched_key"] = actor_for_ch
+            else:
+                dev_info = device_info_for_channel(
+                    entry.entry_id, channel_name,
+                )
+                match_detail["matched_by"] = "channel_name"
+                match_detail["matched_key"] = channel_name
         elif (dev_serial or dev_name) and actors_data:
             # Three-pass actor matching, from most specific to least:
             #   1. Exact match: "{device_type}.{device_serial}" == actor_id
@@ -1041,15 +1071,13 @@ async def async_setup_entry(
                 device_info=dev_info,
             )
         )
-        # Record full API context for diagnostics — includes the raw
-        # device metadata and the match decision so we can trace why
-        # a rating landed on a particular sub-device.
-        _record_rating_mapping(entry_data, match_detail)
+        # Record full API context for diagnostics.
+        _record_rating_mapping(data, match_detail)
 
     async_add_entities(static_entities)
 
     # Record every static entity's sub-device placement for diagnostics.
-    _record_static_mappings(entry_data, static_entities, entry.entry_id)
+    _record_static_mappings(data, static_entities, entry.entry_id)
 
     # ---- Step 5B: dynamic entities (lazy) --------------------------------
     # Dedup sets keyed by the upstream-stable identifier. Actor id
@@ -1064,6 +1092,7 @@ async def async_setup_entry(
     if has_battery and battery_actor_id:
         added_state_actor_ids.add(battery_actor_id)
 
+    @callback
     def _maybe_add_dynamic() -> None:
         """Register any actor / channel / state not yet seen in the latest event."""
         live = push_coordinator.data
@@ -1130,5 +1159,6 @@ async def async_setup_entry(
     # every ``async_set_updated_data`` call, which on the push
     # coordinator happens exactly once per ``event`` push (see
     # coordinator.py's handle_event).
-    push_coordinator.async_add_listener(_maybe_add_dynamic)
+    unsub = push_coordinator.async_add_listener(_maybe_add_dynamic)
+    entry.async_on_unload(unsub)
 

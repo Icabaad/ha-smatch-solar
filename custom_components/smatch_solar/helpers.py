@@ -8,7 +8,10 @@ Home Assistant or the CatchMonocleClient.
 """
 from __future__ import annotations
 
+import json
 from typing import Any
+
+from homeassistant.helpers.device_registry import DeviceInfo
 
 from .const import DEFAULT_NAME, DOMAIN, MANUFACTURER, MODEL
 
@@ -53,7 +56,7 @@ def extract_tz_offset_sec(locations: Any) -> int | None:
     return None
 
 
-def device_info_for_entry(entry_id: str, location_id: int | str | None) -> dict[str, Any]:
+def device_info_for_entry(entry_id: str, location_id: int | str | None) -> DeviceInfo:
     """Build the parent ``device_info`` for all integration entities.
 
     Used by every entity class to register under a single "Smatch Solar"
@@ -66,12 +69,12 @@ def device_info_for_entry(entry_id: str, location_id: int | str | None) -> dict[
     / button) should pass the same dict so all entities group under
     one device.
     """
-    info: dict[str, Any] = {
-        "identifiers": {(DOMAIN, entry_id)},
-        "name": DEFAULT_NAME,
-        "manufacturer": MANUFACTURER,
-        "model": MODEL,
-    }
+    info: DeviceInfo = DeviceInfo(
+        identifiers={(DOMAIN, entry_id)},
+        name=DEFAULT_NAME,
+        manufacturer=MANUFACTURER,
+        model=MODEL,
+    )
     if location_id is not None:
         info["serial_number"] = str(location_id)
     return info
@@ -82,7 +85,7 @@ def device_info_for_actor(
     actor_id: str,
     actor_class: str | None = None,
     actor_name: str | None = None,
-) -> dict[str, Any]:
+) -> DeviceInfo:
     """Build the sub-device ``device_info`` for a per-actor entity.
 
     The device name is ``<Type> <Name>`` when both are known
@@ -97,19 +100,19 @@ def device_info_for_actor(
         name = label
     else:
         name = actor_name or actor_id
-    return {
-        "identifiers": {(DOMAIN, f"actor_{actor_id}")},
-        "name": name,
-        "manufacturer": MANUFACTURER,
-        "model": label or MODEL,
-        "serial_number": actor_id,
-        "via_device": (DOMAIN, entry_id),
-    }
+    return DeviceInfo(
+        identifiers={(DOMAIN, f"actor_{actor_id}")},
+        name=name,
+        manufacturer=MANUFACTURER,
+        model=label or MODEL,
+        serial_number=actor_id,
+        via_device=(DOMAIN, entry_id),
+    )
 
 
 def device_info_for_channel(
     entry_id: str, channel_name: str,
-) -> dict[str, Any]:
+) -> DeviceInfo:
     """Build the sub-device ``device_info`` for per-channel entities.
 
     Channel power is read from the top-level ``channels[]`` of the live
@@ -117,13 +120,13 @@ def device_info_for_channel(
     **name**. All channels sharing the same name (e.g. two "Hot Water"
     channels on a Catch Relay) land on one sub-device.
     """
-    return {
-        "identifiers": {(DOMAIN, f"channel_{channel_name}")},
-        "name": channel_name,
-        "manufacturer": MANUFACTURER,
-        "model": MODEL,
-        "via_device": (DOMAIN, entry_id),
-    }
+    return DeviceInfo(
+        identifiers={(DOMAIN, f"channel_{channel_name}")},
+        name=channel_name,
+        manufacturer=MANUFACTURER,
+        model=MODEL,
+        via_device=(DOMAIN, entry_id),
+    )
 
 
 def site_has_battery(actors_data: Any) -> bool:
@@ -272,12 +275,19 @@ def _first_non_mains_channel(dev: dict[str, Any]) -> str | None:
     fields, returning the name of the first channel whose type is
     not ``"MAINS"`` (e.g. ``"Hot Water"``).  Returns ``None`` if
     every channel is MAINS or unused.
+
+    When a non-MAINS channel exists but has no name and the device
+    has ``controllingLoad`` set (i.e. an SR relay with a load),
+    defaults to ``"Hot Water"`` — the most common configuration.
     """
     for i in range(1, 5):
         name = dev.get(f"ch{i}Name") or ""
         chtype = (dev.get(f"ch{i}Type") or "").upper()
         if name and chtype != "MAINS":
             return name
+        # Unnamed non-MAINS channel with a controlled load → "Hot Water"
+        if chtype and chtype != "MAINS" and dev.get("controllingLoad"):
+            return "Hot Water"
     return None
 
 
@@ -289,8 +299,6 @@ def parse_device_ratings(
     Returns a list of ``{name, label, value, unit, device_name}`` dicts
     ready for ``StaticSensorEntity`` creation.
     """
-    import json
-
     results: list[dict[str, Any]] = []
     data = devices_data
     if isinstance(data, dict):
@@ -337,7 +345,7 @@ def parse_device_ratings(
                 "value": float(load_ac["sizeW"]),
                 "unit": "W",
                 "device_name": "",
-                "device_serial": "",
+                "device_serial": dev_serial,
                 "device_type": dev_type,
                 "channel_name": hw_ch or "",
             })

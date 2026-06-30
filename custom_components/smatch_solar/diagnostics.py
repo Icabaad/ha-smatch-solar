@@ -13,6 +13,7 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 
 from .const import DOMAIN
+from .data import SmatchSolarData
 
 
 async def async_get_config_entry_diagnostics(
@@ -23,9 +24,13 @@ async def async_get_config_entry_diagnostics(
     Captures all cached API responses plus connection state so we can
     help customers with different site configurations.
     """
-    entry_data = hass.data.get(DOMAIN, {}).get(entry.entry_id, {})
-    client = entry_data.get("client")
-    push_coordinator = entry_data.get("push_coordinator")
+    entry_data = hass.data.get(DOMAIN, {}).get(entry.entry_id)
+    if entry_data is None:
+        return {"diagnostics_at": time.time(), "entry": {"entry_id": entry.entry_id}, "client": None}
+    data: SmatchSolarData = entry_data
+    client = data.client
+    push_coordinator = data.push_coordinator
+    ha_entity_mappings = data.ha_entity_mappings
 
     diag: dict[str, Any] = {
         "diagnostics_at": time.time(),
@@ -42,31 +47,27 @@ async def async_get_config_entry_diagnostics(
         diag["client"] = None
         return diag
 
-    # Connection state
+    # Connection state + cached responses + ring buffers — all
+    # surfaced through ``diagnostic_snapshot()`` so HA never reaches
+    # into underscored client internals.
+    snap = client.diagnostic_snapshot()
     diag["connection"] = {
         "host": client.host,
         "location_id": client.location_id,
         "requires_reauth": client.requires_reauth,
-        "socketio_connected": (
-            client._sio is not None
-            and client._ws_task is not None
-            and not client._ws_task.done()
-        ),
-        "conn_loop_exhausted": client._conn_loop_exhausted,
-        "energy_task_running": (
-            client._energy_task is not None
-            and not client._energy_task.done()
-        ),
+        "socketio_connected": snap["socketio_connected"],
+        "conn_loop_exhausted": snap["conn_loop_exhausted"],
+        "energy_task_running": snap["energy_poll_running"],
     }
 
     # Cached REST responses (full raw — these are the site-specific
     # data we need to help debug different setups). Address fields are
     # redacted so the diagnostics file is safe to share.
     diag["cached_responses"] = {
-        "locations": _redact_addresses(_safe_serialize(client._locations)),
-        "devices": _safe_serialize(client._devices),
-        "actors": _safe_serialize(client._actors),
-        "energy_cache": _safe_serialize(client._energy_cache),
+        "locations": _redact_addresses(_safe_serialize(snap["locations"])),
+        "devices": _safe_serialize(snap["devices"]),
+        "actors": _safe_serialize(snap["actors"]),
+        "energy_cache": _safe_serialize(snap["energy_cache"]),
     }
 
     # Latest live event (from coordinator data). The ``raw`` dict is the
@@ -81,27 +82,17 @@ async def async_get_config_entry_diagnostics(
 
     # Raw Socket.IO events from the client's diagnostic ring buffer
     # (last 100 events of all types, not just "event").
-    diag_events = getattr(client, "_diag_events", None)
-    if diag_events:
-        diag["recent_events"] = {
-            "count": len(diag_events),
-            "events": list(diag_events),   # full 100, not truncated
-        }
-    else:
-        diag["recent_events"] = None
+    recent = snap["recent_events"]
+    diag["recent_events"] = {"count": len(recent), "events": recent} if recent else None
 
     # Raw /data/datakwh responses (last 10).
-    diag_energy = getattr(client, "_diag_energy", None)
-    if diag_energy:
-        diag["recent_energy_polls"] = {
-            "count": len(diag_energy),
-            "responses": list(diag_energy),
-        }
-    else:
-        diag["recent_energy_polls"] = None
+    recent_en = snap["recent_energy"]
+    diag["recent_energy_polls"] = (
+        {"count": len(recent_en), "responses": recent_en} if recent_en else None
+    )
 
     # ---- HA entity ↔ API mapping (recorded at setup time) ------------
-    diag["ha_entity_mappings"] = entry_data.get("ha_entity_mappings", [])
+    diag["ha_entity_mappings"] = ha_entity_mappings
 
     return diag
 

@@ -26,19 +26,5 @@
       "invalid_auth": "Invalid username or password.",
       "cannot_connect": "Unable to connect to Smatch Power."
     }
-  },
-  "services": {
-    "save_override": {
-      "name": "Save override",
-      "description": "Apply a manual override to a controllable device."
-    },
-    "clear_override": {
-      "name": "Clear override",
-      "description": "Remove a manual override and return to schedule."
-    },
-    "relogin": {
-      "name": "Re-login",
-      "description": "Force token invalidation and re-authentication."
-    }
   }
 }

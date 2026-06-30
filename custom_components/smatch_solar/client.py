@@ -333,7 +333,7 @@ class CatchMonocleClient:
         # wraps them as one atomic critical section. Callers must use
         # ``await self.login()`` — never this private helper.
         if self._login_failed_at is not None:
-            elapsed = time.time() - self._login_failed_at
+            elapsed = time.monotonic() - self._login_failed_at
             if elapsed < self.LOGIN_COOLDOWN:
                 # Cooldown still active — credentials are provably bad;
                 # mark the client for deauth so the integration layer can
@@ -351,7 +351,7 @@ class CatchMonocleClient:
             if resp.status not in (200, 201):
                 body = await resp.text()
                 self.access_token = None
-                self._login_failed_at = time.time()
+                self._login_failed_at = time.monotonic()
                 # Any 4xx login response is an auth failure (bad creds,
                 # account locked, etc.) — flag the client for deauth.
                 self.requires_reauth = True
@@ -361,7 +361,7 @@ class CatchMonocleClient:
         self.location_id = data.get("locationId")
         self.token_obtained_at = time.time()
         if not self.access_token:
-            self._login_failed_at = time.time()
+            self._login_failed_at = time.monotonic()
             self.requires_reauth = True
             raise CatchAuthError("login response missing accessToken")
         self._login_failed_at = None
@@ -543,6 +543,45 @@ class CatchMonocleClient:
     @property
     def actors_data(self) -> Any:
         return self._actors
+
+    @property
+    def tasks(self) -> list[asyncio.Task]:
+        """Background tasks (energy poller, websocket).
+
+        The caller may inspect ``.done()`` / ``.cancelled()`` on
+        each task; cancellation is done by the appropriate ``stop_*``
+        method, not by the consumer.
+        """
+        return [
+            t for t in (self._energy_task, self._ws_task)
+            if t is not None
+        ]
+
+    def diagnostic_snapshot(self) -> dict[str, Any]:
+        """Snapshot of client state for the HA diagnostics download.
+
+        Returns connection health, ring buffers, and cached
+        server responses.  Callers must redact PII (addresses,
+        coordinates) before exposing to the user.
+        """
+        return {
+            "socketio_connected": (
+                self._sio is not None
+                and self._ws_task is not None
+                and not self._ws_task.done()
+            ),
+            "conn_loop_exhausted": self._conn_loop_exhausted,
+            "energy_poll_running": (
+                self._energy_task is not None
+                and not self._energy_task.done()
+            ),
+            "recent_events": list(self._diag_events),
+            "recent_energy": list(self._diag_energy),
+            "locations": self._locations,
+            "devices": self._devices,
+            "actors": self._actors,
+            "energy_cache": self._energy_cache,
+        }
 
     async def fetch_static_data(self) -> None:
         """Fetch locations, devices, actors once after login.

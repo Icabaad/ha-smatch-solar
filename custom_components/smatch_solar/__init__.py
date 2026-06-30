@@ -54,6 +54,7 @@ from .client import (
 )
 
 from .const import DEFAULT_HOST, DOMAIN
+from .data import SmatchSolarData
 from .coordinator import (
     CatchEnergyCoordinator,
     CatchPowerPushCoordinator,
@@ -205,15 +206,13 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     #    is the canonical belt-and-braces store: ``client.close()``
     #    cancels both internally, but iterating the list here
     #    future-proofs us when a third long-running task is added.
-    tasks = [t for t in (client._energy_task, client._ws_task)
-             if t is not None]
-    hass.data.setdefault(DOMAIN, {})[entry.entry_id] = {
-        "client": client,
-        "push_coordinator": push_coordinator,
-        "energy_coordinator": energy_coordinator,
-        "tasks": tasks,
-        "ha_entity_mappings": [],  # populated by sensor.py for diagnostics
-    }
+    tasks = client.tasks
+    hass.data.setdefault(DOMAIN, {})[entry.entry_id] = SmatchSolarData(
+        client=client,
+        push_coordinator=push_coordinator,
+        energy_coordinator=energy_coordinator,
+        tasks=tasks,
+    )
     _LOGGER.debug(
         "Stored entry data in hass.data[DOMAIN][entry_id] (tasks=%d)",
         len(tasks),
@@ -236,21 +235,30 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     pops the per-entry data.
     """
     _LOGGER.debug("Smatch Solar unload starting: entry_id=%s", entry.entry_id)
-    entry_data = hass.data.get(DOMAIN, {}).get(entry.entry_id, {})
+    data: SmatchSolarData | None = hass.data.get(DOMAIN, {}).get(entry.entry_id)
 
     # Belt-and-braces task cancellation. The client's close() cancels
     # both internally, but the explicit list is the canonical place
     # to add new long-running tasks in the future.
     cancelled = 0
-    for task in entry_data.get("tasks", []):
+    for task in (data.tasks if data is not None else []):
         if not task.done():
             task.cancel()
             cancelled += 1
     _LOGGER.debug("Cancelled %d tracked task(s)", cancelled)
 
+    # Shut down coordinators' periodic timers so they don't keep
+    # firing stale-check warnings after the entry is gone.
+    for coord in (
+        data.push_coordinator if data is not None else None,
+        data.energy_coordinator if data is not None else None,
+    ):
+        if coord is not None:
+            await coord.async_shutdown()
+
     # Close the client: stops the energy poller, disconnects the
     # websocket, releases the aiohttp session if we own it.
-    client = entry_data.get("client")
+    client = data.client if data is not None else None
     if client is not None:
         _LOGGER.debug(
             "Closing Catch client (stops poller, disconnects socketio, "
