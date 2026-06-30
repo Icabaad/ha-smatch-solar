@@ -8,6 +8,10 @@ Home Assistant custom integration for **CATCH Power Monocle** — the
 Australian solar export/diversion + battery + EV-charger control platform
 ([catchpower.com.au](https://catchpower.com.au)).
 
+> ⚠️ **Unofficial integration.** This project is not affiliated with, endorsed by,
+> or connected to CATCH Power in any way. It is a community-built integration
+> that talks to CATCH Power's servers using the same API the mobile app uses.
+
 ## Installation (HACS)
 
 1. In Home Assistant, go to **HACS → Integrations → ⋮ → Custom repositories**
@@ -88,14 +92,6 @@ Static metadata about your site — hidden from default dashboards
 - **Device ratings** — e.g. hot water element rating (W), solar inverter
   label, EVSE max current (A) — whatever your hardware reports to Catch
 
-### Device registry
-
-The main integration device and each controllable sub-device carry:
-
-- **Model** — e.g. "Battery", "EV Charger", "Hot Water" (Catch actor class)
-- **Serial number** — the Catch device serial (actor id)
-- **Via device** — sub-devices nest under the main "Smatch Solar" device
-
 ### Diagnostics download
 
 Settings → Devices & Services → Smatch Solar → ⋮ → Download diagnostics
@@ -132,19 +128,10 @@ splitting tricks.
 | Password | Your CATCH Power password |
 | Host | `https://monocle0.edde.world` (default) |
 
-### Development / mock
-
-Set Host to `http://127.0.0.1:8766` and use credentials `test@example.com` / `test_pass`
-to test against the [dev mock server](https://github.com/YOUR_USER/ha-catch).
-
 ## Requirements
 
 - Home Assistant ≥ 2024.1.0
 - `python-socketio[asyncio_client]≥5.0,<6.0` (auto-installed by HA)
-
-The integration does **not** require the proxy or mock from the development
-repo — `catch_proxy/client.py` and `catch_proxy/models.py` are vendored
-directly into the component.
 
 ## Help us improve — we need your diagnostics!
 
