@@ -11,6 +11,5 @@
     "python-socketio[asyncio_client]>=5.0,<6.0"
   ],
   "documentation": "https://github.com/simonsays11/solar-control",
-  "issue_tracker": "https://github.com/simonsays11/solar-control/issues",
-  "icon": "icon.png"
+  "issue_tracker": "https://github.com/simonsays11/solar-control/issues"
 }
